@@ -19,6 +19,9 @@ ENV NODE_ENV=production
 # Install dependencies in a cache-friendly layer.
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
+# stop Baileys waking the phone ("Syncing with WhatsApp on ...") unless WA_ASK_PHONE=1
+COPY quiet-phone.mjs ./
+RUN node quiet-phone.mjs
 
 COPY server.js session.js store.js auth.js schedule.js backup.js backup-worker.js poll.js migrate-worker.js spool.js memory.js runtime-settings.js ./src/
 COPY chat.html login.html setup.html admin.html status.html ui.css ./public/
