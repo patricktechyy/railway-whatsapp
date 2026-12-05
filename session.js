@@ -14,6 +14,14 @@ import { spoolFile, spoolDir, drop, idleGuard } from './spool.js'
 // is off unless FULL_HISTORY=1. The recent slice still comes through, and every history type is still accepted.
 const FULL_HISTORY = process.env.FULL_HISTORY === '1'
 
+// Asking the phone to resend a message we couldn't read wakes the phone with a
+// "Syncing with WhatsApp on Google Chrome (Ubuntu)" notification (on iPhone at least),
+// and we used to keep asking for hours. Off unless WA_ASK_PHONE=1. WhatsApp's own
+// retry with the sender still runs, so most such messages still come through.
+// quiet-phone.mjs makes Baileys' own requests follow this switch too.
+const ASK_PHONE = process.env.WA_ASK_PHONE === '1'
+globalThis.__WA_ASK_PHONE__ = ASK_PHONE
+
 // Baileys wants a pino-shaped logger. This one prints compact lines to the
 // Railway logs without pulling pino into the image.
 const LEVELS = { trace: 10, debug: 20, info: 30, warn: 40, error: 50, fatal: 60, silent: 99 }
@@ -1018,7 +1026,7 @@ export class Session extends EventEmitter {
             this.noteUndecrypted(m)
           } else {
             placeholders++
-            Promise.resolve(sock.requestPlaceholderResend(k)).catch((e) => { if (live()) this.log('placeholder resend failed:', k.id, e?.message || e) })
+            if (ASK_PHONE) Promise.resolve(sock.requestPlaceholderResend(k)).catch((e) => { if (live()) this.log('placeholder resend failed:', k.id, e?.message || e) })
           }
           // keep asking until it comes (WhatsApp's own retry usually brings it within seconds)
           this.trackMissing(m)
@@ -1112,16 +1120,16 @@ export class Session extends EventEmitter {
     e.tries++
     // after the first try, a "waiting for this message" bubble holds its place, like on the phone
     if (e.tries === 1) this.showWaiting(e)
-    this.metrics.resendAsked = (this.metrics.resendAsked || 0) + 1
+    if (ASK_PHONE) this.metrics.resendAsked = (this.metrics.resendAsked || 0) + 1
     e.lastAskAt = Date.now()
-    try { await sock.requestPlaceholderResend(e.key) } catch (x) { this.log('asking the phone again failed:', e.key.id, x?.message || x) }
+    if (ASK_PHONE) try { await sock.requestPlaceholderResend(e.key) } catch (x) { this.log('asking the phone again failed:', e.key.id, x?.message || x) }
     this.savePending()
     this.scheduleMissing(e)
   }
   /** WhatsApp just reconnected: ask for everything still missing straight away (the timers carry on as planned). */
   askAllMissing() {
     const sock = this.sock
-    if (!this.pending.size || typeof sock?.requestPlaceholderResend !== 'function') return
+    if (!ASK_PHONE || !this.pending.size || typeof sock?.requestPlaceholderResend !== 'function') return
     this.log(`asking the phone again for ${this.pending.size} message${this.pending.size === 1 ? '' : 's'} that haven't come through`)
     for (const e of this.pending.values()) Promise.resolve(sock.requestPlaceholderResend(e.key)).catch(() => {})
   }
